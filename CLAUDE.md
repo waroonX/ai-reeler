@@ -8,3 +8,4 @@ Local, free pipeline for 2D vertical AI reels (1080x1920, 20-30 s). Everything l
 - Templates: `E:\Ai Reels\templates\<name>\template.json`, outside git on purpose (reference videos are third-party content). Schema = `templates.DEFAULT` in `pipeline/templates.py`; style fields = `ReelStyle` in `Reel.tsx`. Keep those two in sync.
 - E: is exFAT: no symlinks/junctions, git needs `safe.directory`, webpack cache is disabled.
 - Windows PowerShell 5.1: write files as UTF-8 explicitly, or keep sources ASCII.
+- Music library: `E:\Ai Reels\music\<mood>\*.mp3` + `catalog.json` (Mixkit free license, outside git). `pipeline/get_music.py` re-downloads it.
