@@ -44,6 +44,46 @@ def run(cmd, cwd=None):
     subprocess.run(cmd, cwd=cwd, check=True, shell=sys.platform == "win32")
 
 
+MUSIC = ROOT.parent / "music"
+
+
+def pick_music(mu: dict, slug: str) -> dict | None:
+    """Choose a track from the library: a fixed file, or a deterministic pick by mood."""
+    cat_path = MUSIC / "catalog.json"
+    if not cat_path.exists():
+        print(f"  WARNING: no music library at {MUSIC}; rendering without music")
+        return None
+    cat = json.loads(cat_path.read_text(encoding="utf-8"))
+    tracks = cat["tracks"]
+    lic = cat["license"]["name"]
+    if mu.get("file"):
+        hit = [x for x in tracks if x["file"].replace("\\", "/") == mu["file"] or x["title"].lower() == mu["file"].lower()]
+        if hit:
+            return {**hit[0], "license": lic}
+        print(f"  WARNING: music '{mu['file']}' not in catalog; picking by mood")
+    pool = [x for x in tracks if x["mood"] == mu.get("mood", "peaceful")] or tracks
+    import zlib
+    return {**pool[zlib.crc32(slug.encode()) % len(pool)], "license": lic}
+
+
+def mix_music(voice: Path, music: Path, out: Path, total: float, mu: dict):
+    """Music bed under the voice: trimmed, faded in/out, ducked while the narrator speaks."""
+    vol = float(mu.get("volume", 0.22))
+    start = float(mu.get("start", 0))
+    fin, fout = float(mu.get("fade_in", 1.5)), float(mu.get("fade_out", 2.5))
+    duck = mu.get("duck", True)
+    m = (f"[1:a]atrim={start}:{start + total},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,"
+         f"afade=t=in:d={fin},afade=t=out:st={max(0, total - fout)}:d={fout},volume={vol}[m];"
+         f"[0:a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur={total},asplit[v1][v2];")
+    if duck:
+        m += "[m][v1]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=600[md];[md][v2]"
+    else:
+        m += "[v1]anullsink;[m][v2]"
+    m += f"amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,atrim=0:{total}[a]"
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", voice, "-i", music, "-filter_complex", m, "-map", "[a]",
+         "-ar", "48000", out])
+
+
 def guidance_from(t: dict) -> str:
     s = t["script"]
     lines = [f"- Tone: {s['tone']}."]
@@ -134,13 +174,21 @@ def main():
             speed = min(1.3, base_speed * est / (seconds + 2))
             print(f"  {est:.1f}s too long, re-synth at speed {speed:.2f}")
             chunks_raw, sr, est = synth_kokoro(speed)
-    chunks, scenes, tpos = [], [], 0.0
-    for samples, dur, s in chunks_raw:
-        chunks += [samples, np.zeros(int(GAP * sr), dtype=samples.dtype)]
-        scenes.append({"start": tpos, "dur": dur + GAP, "text": s["on_screen_text"], "prompt": s["image_prompt"]})
-        tpos += dur + GAP
-    sf.write(out / "voice.wav", np.concatenate(chunks), sr)
-    total = tpos + 0.4
+    gap = float(v.get("pause", GAP))  # silence between scenes
+    lead = float(t["video"].get("lead_in", 0.0))  # music/picture before the first word
+    tail = float(t["video"].get("tail", 0.4))  # hold after the last word
+    text_key = "narration" if t["video"].get("text_from") == "narration" else "on_screen_text"
+    chunks, scenes, tpos = [np.zeros(int(lead * sr), dtype=np.float32)], [], 0.0
+    for i, (samples, dur, s) in enumerate(chunks_raw):
+        chunks += [samples.astype(np.float32), np.zeros(int(gap * sr), dtype=np.float32)]
+        extra = lead if i == 0 else 0.0  # first scene also covers the lead-in
+        scenes.append({"start": tpos, "dur": dur + gap + extra, "text": s.get(text_key, ""), "prompt": s["image_prompt"]})
+        tpos += dur + gap + extra
+    total = tpos + tail
+    scenes[-1]["dur"] += tail
+    voice_audio = np.concatenate(chunks)
+    voice_audio = np.concatenate([voice_audio, np.zeros(max(0, int(total * sr) - len(voice_audio)), dtype=np.float32)])
+    sf.write(out / "voice.wav", voice_audio, sr)
     print(f"  total {total:.1f}s")
     if not seconds - 8 <= total <= seconds + 8:
         print(f"  WARNING: {total:.1f}s is far from the {seconds}s target")
@@ -157,11 +205,21 @@ def main():
         s["image"] = f"images/scene{i}.jpg" if ok else None
         print(f"  scene {i}: {'ok' if ok else 'gradient fallback'}", flush=True)
 
+    audio_file = "voice.wav"
+    mu = t.get("music", {})
+    if mu.get("enabled"):
+        track = pick_music(mu, slug)
+        if track:
+            print(f"  music: {track['title']} by {track['artist']} ({track['mood']})")
+            mix_music(out / "voice.wav", MUSIC / track["file"], out / "mix.wav", total, mu)
+            audio_file = "mix.wav"
+            (out / "music.txt").write_text(f"Music: {track['credit']} - {track['license']}\n", encoding="utf-8")
+
     print("[5/5] render", flush=True)
     props = {
         "title": script["title"],
         "totalFrames": int(total * FPS),
-        "audio": "voice.wav",
+        "audio": audio_file,
         "scenes": [
             {"startFrame": int(s["start"] * FPS), "durationFrames": max(1, int(round(s["dur"] * FPS))),
              "text": s["text"], "image": s["image"]}

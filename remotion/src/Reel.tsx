@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import {
   AbsoluteFill,
   Audio,
@@ -37,15 +37,22 @@ export type ReelStyle = {
     color?: string;
     top?: number;
     uppercase?: boolean;
-    animation?: 'pop' | 'slide' | 'fade';
+    animation?: 'pop' | 'slide' | 'fade' | 'reveal'; // reveal = soft fade + un-blur + rise (calm styles)
     bg?: string | null; // banner behind the headline
+    shadow?: 'hard' | 'soft';
+    align?: 'center' | 'left';
+    lineHeight?: number;
+    delay?: number; // frames after scene start before the text appears
   };
   motion?: {
     zoom?: number; // Ken Burns zoom amount, 0 = static, 0.2 = default
     pan?: number; // px of horizontal drift
-    transition?: 'fade' | 'cut' | 'flash';
+    transition?: 'fade' | 'cut' | 'flash' | 'crossfade';
+    overlap?: number; // crossfade length in frames
   };
-  overlay?: {top?: number; bottom?: number}; // 0-1 darkness of top/bottom shading
+  // 0-1 darkness of top/bottom shading; grain = film grain strength; vignette = dark edges
+  overlay?: {top?: number; bottom?: number; grain?: number; vignette?: number};
+  watermark?: {enabled?: boolean; text?: string; font?: string; fontSize?: number; color?: string; opacity?: number; bottom?: number};
   mascot?: {enabled?: boolean; color?: string; position?: 'left' | 'right'};
   progressBar?: {enabled?: boolean; color?: string};
   background?: string[][]; // gradient pairs for scenes without an image
@@ -65,9 +72,13 @@ export const DEFAULT_STYLE: Required<{[K in keyof ReelStyle]-?: Required<NonNull
     wordsPerGroup: 3,
     uppercase: true,
   },
-  headline: {enabled: true, font: 'Impact', fontSize: 112, color: '#ffffff', top: 200, uppercase: true, animation: 'pop', bg: null},
-  motion: {zoom: 0.2, pan: 30, transition: 'fade'},
-  overlay: {top: 0.45, bottom: 0.55},
+  headline: {
+    enabled: true, font: 'Impact', fontSize: 112, color: '#ffffff', top: 200, uppercase: true, animation: 'pop',
+    bg: null, shadow: 'hard', align: 'center', lineHeight: 1.05, delay: 0,
+  },
+  motion: {zoom: 0.2, pan: 30, transition: 'fade', overlap: 18},
+  overlay: {top: 0.45, bottom: 0.55, grain: 0, vignette: 0},
+  watermark: {enabled: false, text: '', font: 'Lora', fontSize: 30, color: '#ffffff', opacity: 0.45, bottom: 150},
   mascot: {enabled: true, color: '#fbbf24', position: 'right'},
   progressBar: {enabled: false, color: '#facc15'},
   background: [
@@ -96,6 +107,7 @@ const merge = (s?: ReelStyle): S => {
     headline: {...d.headline, ...s?.headline},
     motion: {...d.motion, ...s?.motion},
     overlay: {...d.overlay, ...s?.overlay},
+    watermark: {...d.watermark, ...s?.watermark},
     mascot: {...d.mascot, ...s?.mascot},
     progressBar: {...d.progressBar, ...s?.progressBar},
     background: s?.background?.length ? s.background : d.background,
@@ -112,13 +124,31 @@ const Scene: React.FC<{scene: SceneProps; index: number; st: S}> = ({scene, inde
   const dir = index % 3 === 0 ? 1 : -1;
   const panX = interpolate(frame, [0, d], [-st.motion.pan * dir, st.motion.pan * dir]);
   const t = st.motion.transition;
-  const fade = t === 'fade' ? interpolate(frame, [0, 8, d - 6, d], [0, 1, 1, 0.9], {extrapolateRight: 'clamp'}) : 1;
+  const fade =
+    t === 'fade'
+      ? interpolate(frame, [0, 8, d - 6, d], [0, 1, 1, 0.9], {extrapolateRight: 'clamp'})
+      : t === 'crossfade' && index > 0
+        ? interpolate(frame, [0, st.motion.overlap], [0, 1], {extrapolateRight: 'clamp'})
+        : 1;
   const flash = t === 'flash' ? interpolate(frame, [0, 5], [0.9, 0], {extrapolateRight: 'clamp'}) : 0;
   const [c1, c2] = st.background[index % st.background.length];
   const h = st.headline;
   const pop = spring({frame: frame - 4, fps, config: {damping: 12}});
+  const rv = interpolate(frame, [h.delay, h.delay + 28], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
   const headTransform =
-    h.animation === 'pop' ? `scale(${0.6 + 0.4 * pop})` : h.animation === 'slide' ? `translateY(${(1 - pop) * -120}px)` : 'none';
+    h.animation === 'pop'
+      ? `scale(${0.6 + 0.4 * pop})`
+      : h.animation === 'slide'
+        ? `translateY(${(1 - pop) * -120}px)`
+        : h.animation === 'reveal'
+          ? `translateY(${(1 - rv) * 24}px)`
+          : 'none';
+  const headOpacity = h.animation === 'reveal' ? rv : h.animation === 'fade' ? pop : Math.min(1, pop * 1.5);
+  const headShadow = h.bg
+    ? 'none'
+    : h.shadow === 'soft'
+      ? '0 2px 8px rgba(0,0,0,0.75), 0 0 36px rgba(0,0,0,0.55)'
+      : '0 6px 0 rgba(0,0,0,0.55), 0 0 30px rgba(0,0,0,0.5)';
 
   return (
     <AbsoluteFill style={{opacity: fade}}>
@@ -135,21 +165,28 @@ const Scene: React.FC<{scene: SceneProps; index: number; st: S}> = ({scene, inde
         }}
       />
       {h.enabled && scene.text ? (
-        <div style={{position: 'absolute', top: h.top, left: 60, right: 60, display: 'flex', justifyContent: 'center'}}>
+        <div
+          style={{
+            position: 'absolute', top: h.top, left: 90, right: 90, display: 'flex',
+            justifyContent: h.align === 'left' ? 'flex-start' : 'center',
+          }}
+        >
           <div
             style={{
-              textAlign: 'center',
+              textAlign: h.align,
+              textWrap: 'balance', // even line lengths, no orphan last word
               fontFamily: font(h.font),
               fontSize: h.fontSize,
-              lineHeight: 1.05,
+              lineHeight: h.lineHeight,
               color: h.color,
               textTransform: h.uppercase ? 'uppercase' : 'none',
-              textShadow: h.bg ? 'none' : '0 6px 0 rgba(0,0,0,0.55), 0 0 30px rgba(0,0,0,0.5)',
+              textShadow: headShadow,
+              filter: h.animation === 'reveal' && rv < 1 ? `blur(${(1 - rv) * 10}px)` : undefined,
               background: h.bg ?? undefined,
               padding: h.bg ? '12px 28px' : 0,
               borderRadius: h.bg ? 18 : 0,
               transform: headTransform,
-              opacity: h.animation === 'fade' ? pop : Math.min(1, pop * 1.5),
+              opacity: headOpacity,
             }}
           >
             {scene.text}
@@ -266,6 +303,37 @@ const Character: React.FC<{tokens: CaptionToken[]; st: S}> = ({tokens, st}) => {
   );
 };
 
+// Film grain: animated SVG noise, new seed every 2 frames.
+const Grain: React.FC<{amount: number}> = ({amount}) => {
+  const frame = useCurrentFrame();
+  return (
+    <AbsoluteFill style={{opacity: amount, mixBlendMode: 'overlay', pointerEvents: 'none'}}>
+      <svg width="100%" height="100%">
+        <filter id="g">
+          <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves={2} seed={Math.floor(frame / 2) % 50} stitchTiles="stitch" />
+          <feColorMatrix type="saturate" values="0" />
+        </filter>
+        <rect width="100%" height="100%" filter="url(#g)" />
+      </svg>
+    </AbsoluteFill>
+  );
+};
+
+const Watermark: React.FC<{st: S}> = ({st}) => {
+  const w = st.watermark;
+  return (
+    <div
+      style={{
+        position: 'absolute', left: 0, right: 0, bottom: w.bottom, textAlign: 'center', fontFamily: font(w.font),
+        fontSize: w.fontSize, color: w.color, opacity: w.opacity, letterSpacing: 1,
+        textShadow: '0 1px 4px rgba(0,0,0,0.6)',
+      }}
+    >
+      {w.text}
+    </div>
+  );
+};
+
 const Progress: React.FC<{st: S}> = ({st}) => {
   const frame = useCurrentFrame();
   const {durationInFrames} = useVideoConfig();
@@ -278,11 +346,22 @@ export const Reel: React.FC<ReelProps> = ({scenes, captions, audio, style}) => {
   const st = merge(style);
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
-      {scenes.map((s, i) => (
-        <Sequence key={i} from={s.startFrame} durationInFrames={s.durationFrames}>
-          <Scene scene={s} index={i} st={st} />
-        </Sequence>
-      ))}
+      {scenes.map((s, i) => {
+        // with crossfade, each scene stays on screen under the next one while that one fades in
+        const extra = st.motion.transition === 'crossfade' && i < scenes.length - 1 ? st.motion.overlap : 0;
+        return (
+          <Sequence key={i} from={s.startFrame} durationInFrames={s.durationFrames + extra}>
+            <Scene scene={{...s, durationFrames: s.durationFrames + extra}} index={i} st={st} />
+          </Sequence>
+        );
+      })}
+      {st.overlay.vignette > 0 ? (
+        <AbsoluteFill
+          style={{background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 50%, rgba(0,0,0,${st.overlay.vignette}) 100%)`}}
+        />
+      ) : null}
+      {st.overlay.grain > 0 ? <Grain amount={st.overlay.grain} /> : null}
+      {st.watermark.enabled && st.watermark.text ? <Watermark st={st} /> : null}
       {st.captions.enabled ? <Captions tokens={captions} st={st} /> : null}
       {st.mascot.enabled ? <Character tokens={captions} st={st} /> : null}
       {st.progressBar.enabled ? <Progress st={st} /> : null}

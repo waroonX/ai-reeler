@@ -25,7 +25,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT.parent / "templates"
 VOICES = ROOT.parent / "voices"
-FONTS = ["Impact", "Anton", "Bangers", "Bebas Neue", "Inter", "Montserrat", "Oswald", "Poppins"]
+FONTS = ["Impact", "Anton", "Bangers", "Bebas Neue", "Inter", "Montserrat", "Oswald", "Poppins",
+         "Playfair Display", "Cormorant Garamond", "Lora", "EB Garamond"]
+MUSIC_MOODS = ["reflective", "peaceful", "hopeful"]
 KOKORO_VOICES = ["af_heart", "af_bella", "af_nicole", "af_sky", "am_michael", "am_fenrir", "am_puck",
                  "bm_george", "bm_lewis", "bf_emma", "bf_isabella"]
 
@@ -34,7 +36,9 @@ DEFAULT = {
     "description": "What this template is for and what it looks like.",
     "created": "",
     "references": [],
-    "video": {"seconds": 25, "scenes": 5},
+    # seconds: 15-59 allowed. lead_in/tail: seconds of picture+music before the first / after the last word.
+    # text_from: which script field is shown on screen per scene ("on_screen_text" headline or full "narration").
+    "video": {"seconds": 25, "scenes": 5, "lead_in": 0.0, "tail": 0.4, "text_from": "on_screen_text"},
     "script": {
         "tone": "energetic, curious, conversational",
         "words_per_second": 2.4,
@@ -42,7 +46,10 @@ DEFAULT = {
         "notes": "",
         "hook_examples": [],
     },
-    "voice": {"engine": "kokoro", "voice": "af_heart", "speed": 1.0},
+    "voice": {"engine": "kokoro", "voice": "af_heart", "speed": 1.0, "pause": 0.22},
+    # background music from E:/Ai Reels/music (catalog.json). file: optional "mood/name.mp3" or track title.
+    "music": {"enabled": False, "mood": "peaceful", "file": None, "volume": 0.22, "start": 0, "fade_in": 1.5,
+              "fade_out": 2.5, "duck": True},
     "images": {"enabled": True, "provider": "pollinations",
                "style": "flat vector illustration, bold colors, clean shapes, vertical composition, no text, no watermark"},
     "style": {
@@ -134,10 +141,19 @@ def validate(name: str) -> list[str]:
         f = st[part].get("font")
         if f not in FONTS:
             errs.append(f"style.{part}.font '{f}' unknown; use one of {FONTS}")
-    if st["headline"]["animation"] not in ("pop", "slide", "fade"):
-        errs.append("style.headline.animation must be pop|slide|fade")
-    if st["motion"]["transition"] not in ("fade", "cut", "flash"):
-        errs.append("style.motion.transition must be fade|cut|flash")
+    if st.get("watermark", {}).get("font", "Lora") not in FONTS:
+        errs.append(f"style.watermark.font unknown; use one of {FONTS}")
+    if st["headline"]["animation"] not in ("pop", "slide", "fade", "reveal"):
+        errs.append("style.headline.animation must be pop|slide|fade|reveal")
+    if st["motion"]["transition"] not in ("fade", "cut", "flash", "crossfade"):
+        errs.append("style.motion.transition must be fade|cut|flash|crossfade")
+    mu = t["music"]
+    if mu["enabled"] and mu["mood"] not in MUSIC_MOODS and not mu.get("file"):
+        errs.append(f"music.mood must be one of {MUSIC_MOODS} (or set music.file)")
+    if not 0 <= float(mu["volume"]) <= 1:
+        errs.append("music.volume should be 0-1 (0.15-0.3 sits nicely under a voice)")
+    if t["video"]["text_from"] not in ("on_screen_text", "narration"):
+        errs.append("video.text_from must be on_screen_text|narration")
     if not 0 <= st["captions"]["top"] <= 1800:
         errs.append("style.captions.top must be 0-1800 (frame is 1920 tall)")
     v = t["voice"]
@@ -145,8 +161,8 @@ def validate(name: str) -> list[str]:
         errs.append(f"voice.voice '{v['voice']}' not a known Kokoro voice: {KOKORO_VOICES}")
     if v["engine"] == "clone" and not (VOICES / f"{v.get('name', '')}.wav").exists():
         errs.append(f"voice.name '{v.get('name')}' has no recording in {VOICES}")
-    if not 10 <= t["video"]["seconds"] <= 60:
-        errs.append("video.seconds should be 10-60")
+    if not 15 <= t["video"]["seconds"] <= 59:
+        errs.append("video.seconds must be 15-59 (Shorts limit is under 60)")
     if not 2 <= t["video"]["scenes"] <= 12:
         errs.append("video.scenes should be 2-12")
     if not 1.5 <= t["script"]["words_per_second"] <= 3.5:
