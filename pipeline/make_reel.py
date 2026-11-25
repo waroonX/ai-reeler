@@ -1,13 +1,14 @@
 ﻿"""Topic -> finished 9:16 MP4.
 
-Usage: uv run python pipeline/make_reel.py "topic" [--seconds 25] [--scenes 5] [--voice af_heart]
-                                           [--no-images] [--reuse-script path/to/script.json]
+Usage: uv run python pipeline/make_reel.py "topic" [--template NAME] [--seconds 25] [--scenes 5]
+                                           [--voice af_heart | --clone NAME] [--no-images]
+                                           [--reuse-script path/to/script.json] [--out-name NAME]
+A template (pipeline/templates.py) supplies defaults for everything; explicit flags override it.
 """
 import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ import soundfile as sf
 from kokoro_onnx import Kokoro
 
 sys.path.insert(0, str(Path(__file__).parent))
+import templates  # noqa: E402
 from images import make_image  # noqa: E402
 from script import generate_script  # noqa: E402
 from textnorm import normalize  # noqa: E402
@@ -38,125 +40,142 @@ def trim(samples, sr, thresh=0.008, keep=0.04):
 
 
 def run(cmd, cwd=None):
-    print("  $", " ".join(map(str, cmd)))
+    print("  $", " ".join(map(str, cmd)), flush=True)
     subprocess.run(cmd, cwd=cwd, check=True, shell=sys.platform == "win32")
+
+
+def guidance_from(t: dict) -> str:
+    s = t["script"]
+    lines = [f"- Tone: {s['tone']}."]
+    if s.get("structure"):
+        lines.append("- Scene-by-scene structure: " + " | ".join(f"{i + 1}. {x}" for i, x in enumerate(s["structure"])))
+    if s.get("hook_examples"):
+        lines.append("- Hooks in this style (imitate the pattern, never copy): " + " / ".join(s["hook_examples"][:3]))
+    if s.get("notes"):
+        lines.append(f"- {s['notes']}")
+    return "\n".join(lines)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("topic")
-    ap.add_argument("--seconds", type=int, default=25)
-    ap.add_argument("--scenes", type=int, default=5)
-    ap.add_argument("--voice", default="af_heart", help="Kokoro voice id")
+    ap.add_argument("--template", help="template name (E:/Ai Reels/templates/<name>)")
+    ap.add_argument("--seconds", type=int)
+    ap.add_argument("--scenes", type=int)
+    ap.add_argument("--voice", help="Kokoro voice id")
     ap.add_argument("--clone", help="name of a saved voice in E:/Ai Reels/voices (your own voice)")
     ap.add_argument("--no-images", action="store_true")
     ap.add_argument("--reuse-script")
+    ap.add_argument("--out-name", help="output folder name (default: from topic)")
     a = ap.parse_args()
 
-    slug = re.sub(r"[^a-z0-9]+", "-", a.topic.lower()).strip("-")[:40]
+    t = templates.load(a.template) if a.template else json.loads(json.dumps(templates.DEFAULT))
+    seconds = a.seconds or t["video"]["seconds"]
+    n_scenes = a.scenes or t["video"]["scenes"]
+    v = t["voice"]
+    clone = a.clone or (v.get("name") if v["engine"] == "clone" and not a.voice else None)
+    voice = a.voice or (v["voice"] if v["engine"] == "kokoro" else "af_heart")
+    base_speed = float(v.get("speed", 1.0))
+    use_images = t["images"]["enabled"] and not a.no_images
+
+    slug = a.out_name or re.sub(r"[^a-z0-9]+", "-", a.topic.lower()).strip("-")[:40]
     out = ROOT / "output" / slug
     (out / "images").mkdir(parents=True, exist_ok=True)
+    print(f"template: {a.template or '(default)'} | {seconds}s, {n_scenes} scenes | output: {out}")
 
-    print("[1/5] script")
+    print("[1/5] script", flush=True)
     if a.reuse_script:
         script = json.loads(Path(a.reuse_script).read_text(encoding="utf-8"))
     else:
-        script = generate_script(a.topic, a.seconds, a.scenes)
+        script = generate_script(a.topic, seconds, n_scenes, guidance=guidance_from(t),
+                                 wps=t["script"]["words_per_second"])
     (out / "script.json").write_text(json.dumps(script, indent=2), encoding="utf-8")
 
-    print("[2/5] voiceover" + (f" (cloned: {a.clone})" if a.clone else f" (kokoro: {a.voice})"))
+    print("[2/5] voiceover" + (f" (cloned: {clone})" if clone else f" (kokoro: {voice})"), flush=True)
     m = ROOT / "models" / "kokoro"
-    kokoro = None if a.clone else Kokoro(str(m / "kokoro-v1.0.onnx"), str(m / "voices-v1.0.bin"))
-    sr = 24000
+    kokoro = None if clone else Kokoro(str(m / "kokoro-v1.0.onnx"), str(m / "voices-v1.0.bin"))
 
     def synth_clone():
-        ref = VOICES / f"{a.clone}.wav"
+        ref = VOICES / f"{clone}.wav"
         if not ref.exists():
-            sys.exit(f"Voice '{a.clone}' not found at {ref}. Run: uv run python pipeline/voice.py add {a.clone} <recording>")
+            sys.exit(f"Voice '{clone}' not found at {ref}. Run: uv run python pipeline/voice.py add {clone} <recording>")
         tmp = out / "clone"
         tmp.mkdir(exist_ok=True)
         jobs = [{"text": normalize(s["narration"]), "out": str(tmp / f"s{i}.wav")} for i, s in enumerate(script["scenes"])]
         (tmp / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
         env = {**os.environ, "TQDM_DISABLE": "1", "HF_HOME": str(ROOT.parent / "cache" / "huggingface")}
-        subprocess.run([str(CLONE_PY), str(Path(__file__).parent / "clone_tts.py"), str(ref), str(tmp / "jobs.json")], check=True, env=env)
-        chunks, t = [], 0.0
+        subprocess.run([str(CLONE_PY), str(Path(__file__).parent / "clone_tts.py"), str(ref), str(tmp / "jobs.json")],
+                       check=True, env=env)
+        chunks, total = [], 0.0
         for j, s in zip(jobs, script["scenes"]):
             samples, sr_ = sf.read(j["out"], dtype="float32")
             samples = trim(samples, sr_)
             dur = len(samples) / sr_
             chunks.append((samples, dur, s))
-            t += dur + GAP
-        return chunks, sr_, t
+            total += dur + GAP
+        return chunks, sr_, total
 
-    def synth_all(speed):
-        chunks, scenes, t = [], [], 0.0
+    def synth_kokoro(speed):
+        lang = "en-gb" if voice.startswith("b") else "en-us"
+        chunks, total = [], 0.0
         for s in script["scenes"]:
-            samples, sr_ = kokoro.create(normalize(s["narration"]), voice=a.voice, speed=speed, lang="en-us")
+            samples, sr_ = kokoro.create(normalize(s["narration"]), voice=voice, speed=speed, lang=lang)
             samples = trim(samples, sr_)
             dur = len(samples) / sr_
             chunks.append((samples, dur, s))
-            t += dur + GAP
-        return chunks, sr_, t
+            total += dur + GAP
+        return chunks, sr_, total
 
-    if a.clone:
+    if clone:
         chunks_raw, sr, est = synth_clone()
     else:
-        chunks_raw, sr, est = synth_all(1.0)
-    if not a.clone and est > a.seconds + 4:  # too long: speed up narration (max 1.3x)
-        speed = min(1.3, est / (a.seconds + 2))
-        print(f"  {est:.1f}s too long, re-synth at speed {speed:.2f}")
-        chunks_raw, sr, est = synth_all(speed)
-    chunks, scenes, t = [], [], 0.0
+        chunks_raw, sr, est = synth_kokoro(base_speed)
+        if est > seconds + 4:  # too long: speed up narration (max 1.3x)
+            speed = min(1.3, base_speed * est / (seconds + 2))
+            print(f"  {est:.1f}s too long, re-synth at speed {speed:.2f}")
+            chunks_raw, sr, est = synth_kokoro(speed)
+    chunks, scenes, tpos = [], [], 0.0
     for samples, dur, s in chunks_raw:
-        pad = np.zeros(int(GAP * sr), dtype=samples.dtype)
-        chunks += [samples, pad]
-        scenes.append({"start": t, "dur": dur + GAP, "text": s["on_screen_text"], "prompt": s["image_prompt"]})
-        t += dur + GAP
-    audio = np.concatenate(chunks)
-    sf.write(out / "voice.wav", audio, sr)
-    total = t + 0.4
+        chunks += [samples, np.zeros(int(GAP * sr), dtype=samples.dtype)]
+        scenes.append({"start": tpos, "dur": dur + GAP, "text": s["on_screen_text"], "prompt": s["image_prompt"]})
+        tpos += dur + GAP
+    sf.write(out / "voice.wav", np.concatenate(chunks), sr)
+    total = tpos + 0.4
     print(f"  total {total:.1f}s")
-    if not 15 <= total <= 40:
-        print("  WARNING: outside the 20-30s target; adjust --seconds/--scenes")
+    if not seconds - 8 <= total <= seconds + 8:
+        print(f"  WARNING: {total:.1f}s is far from the {seconds}s target")
 
-    print("[3/5] captions")
+    print("[3/5] captions", flush=True)
     run(["ffmpeg", "-y", "-loglevel", "error", "-i", out / "voice.wav", "-ar", "16000", "-ac", "1", out / "voice16k.wav"])
     run(["node", "transcribe.mjs", out / "voice16k.wav", out / "captions.json"], cwd=ROOT / "remotion")
 
-    print("[4/5] images")
+    print("[4/5] images", flush=True)
     for i, s in enumerate(scenes):
         img = out / "images" / f"scene{i}.jpg"
-        ok = (not a.no_images) and (img.exists() or make_image(s["prompt"], img, seed=i + 1))
+        ok = use_images and (img.exists() or make_image(s["prompt"], img, provider=t["images"]["provider"],
+                                                        seed=i + 1, style=t["images"]["style"]))
         s["image"] = f"images/scene{i}.jpg" if ok else None
-        print(f"  scene {i}: {'ok' if ok else 'gradient fallback'}")
+        print(f"  scene {i}: {'ok' if ok else 'gradient fallback'}", flush=True)
 
-    print("[5/5] render")
+    print("[5/5] render", flush=True)
     props = {
         "title": script["title"],
         "totalFrames": int(total * FPS),
         "audio": "voice.wav",
         "scenes": [
-            {
-                "startFrame": int(s["start"] * FPS),
-                "durationFrames": max(1, int(round(s["dur"] * FPS))),
-                "text": s["text"],
-                "image": s["image"],
-            }
+            {"startFrame": int(s["start"] * FPS), "durationFrames": max(1, int(round(s["dur"] * FPS))),
+             "text": s["text"], "image": s["image"]}
             for s in scenes
         ],
         "captions": json.loads((out / "captions.json").read_text(encoding="utf-8")),
+        "style": t["style"],
     }
     (out / "props.json").write_text(json.dumps(props), encoding="utf-8")
     final = out / "final.mp4"
-    run(
-        ["npx", "remotion", "render", "src/index.ts", "Reel", final, f"--props={out / 'props.json'}", f"--public-dir={out}"],
-        cwd=ROOT / "remotion",
-    )
+    run(["npx", "remotion", "render", "src/index.ts", "Reel", final, f"--props={out / 'props.json'}",
+         f"--public-dir={out}", "--log=error"], cwd=ROOT / "remotion")
     print(f"\nDone: {final}")
 
 
 if __name__ == "__main__":
     main()
-
-
-

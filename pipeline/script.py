@@ -1,4 +1,4 @@
-﻿"""Topic -> scene plan JSON using a local Ollama model."""
+"""Topic -> scene plan JSON using a local Ollama model."""
 import json
 import requests
 
@@ -25,16 +25,17 @@ Rules:
 - Each scene narration must be between {lo} and {hi} words (about {words} words in total). Short punchy sentences.
 - Scene 1 must be a strong hook; the last scene a short call to action or punchline.
 - Simple spoken English, no emojis, no hashtags, no stage directions.
-"""
+{guidance}"""
 
 
-def _once(topic, words, n_scenes):
+def _once(topic, words, n_scenes, guidance=""):
     per = words // n_scenes
     r = requests.post(
         OLLAMA,
         json={
             "model": MODEL,
-            "prompt": PROMPT.format(topic=topic, n_scenes=n_scenes, words=words, lo=per - 3, hi=per + 3),
+            "prompt": PROMPT.format(topic=topic, n_scenes=n_scenes, words=words, lo=per - 3, hi=per + 3,
+                                    guidance=guidance),
             "format": "json",
             "stream": False,
             "options": {"temperature": 0.8},
@@ -56,13 +57,14 @@ def _words(script):
     return sum(len(s["narration"].split()) for s in script["scenes"])
 
 
-def generate_script(topic: str, seconds: int = 25, n_scenes: int = 5, tries: int = 5) -> dict:
+def generate_script(topic: str, seconds: int = 25, n_scenes: int = 5, tries: int = 5,
+                    guidance: str = "", wps: float = 2.4) -> dict:
     """Small local models miss word counts, so retry and keep the closest to target."""
-    words = int(seconds * 2.4)  # Kokoro speaks ~2.9 w/s; leaves room for gaps
+    words = int(seconds * wps)  # Kokoro speaks ~2.9 w/s; 2.4 leaves room for gaps
     best = None
     for n in range(tries):
         try:
-            s = _once(topic, words, n_scenes)
+            s = _once(topic, words, n_scenes, guidance)
         except (ValueError, json.JSONDecodeError):
             continue
         w = _words(s)
