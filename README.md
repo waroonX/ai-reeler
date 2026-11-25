@@ -23,3 +23,5 @@ kept outside git on purpose.
 ## Layout on E:
 - `tools\` ollama, ffmpeg, uv, python | `ollama-models\` | `envs\chatterbox\` | `cache\` (uv, npm, huggingface)
 - `voices\` saved voices | `templates\` | `ai-reeler\` this repo (`models\`, `output\` are gitignored)
+## License
+Code: MIT (see LICENSE). Music, images, models and voices used at runtime are not part of this repo and keep their own licenses (e.g. Mixkit Stock Music Free License).
