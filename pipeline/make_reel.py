@@ -1,4 +1,4 @@
-"""Topic -> finished 9:16 MP4.
+﻿"""Topic -> finished 9:16 MP4.
 
 Usage: uv run python pipeline/make_reel.py "topic" [--template NAME] [--seconds 25] [--scenes 5]
                                            [--voice af_heart | --clone NAME] [--no-images]
@@ -173,8 +173,8 @@ def main():
         chunks_raw, sr, est = synth_clone()
     else:
         chunks_raw, sr, est = synth_kokoro(base_speed)
-        if est > seconds + 4:  # too long: speed up narration (max 1.3x)
-            speed = min(1.3, base_speed * est / (seconds + 2))
+        if est > 57:  # only squeeze when over the Shorts limit; otherwise keep the natural speaking speed
+            speed = min(1.2, base_speed * est / 55)
             print(f"  {est:.1f}s too long, re-synth at speed {speed:.2f}")
             chunks_raw, sr, est = synth_kokoro(speed)
     gap = float(v.get("pause", GAP))  # silence between scenes
@@ -210,7 +210,7 @@ def main():
     for i, s in enumerate(scenes):
         img = out / "images" / f"scene{i}.jpg"
         ok = use_images and (img.exists() or make_image(s["prompt"], img, provider=t["images"]["provider"],
-                                                        seed=i + 1, style=t["images"]["style"]))
+                                                        seed=i + 1, style=t["images"]["style"], model=t["images"].get("model")))
         s["image"] = f"images/scene{i}.jpg" if ok else None
         print(f"  scene {i}: {'ok' if ok else 'gradient fallback'}", flush=True)
 

@@ -11,13 +11,16 @@ REPLACE = {
 
 # Words the TTS gets wrong. Matched as whole words, case-sensitive first, then case-insensitive.
 PRONOUNCE = {
-    "MoE": "M O E", "MoEs": "M O Es", "LLM": "L L M", "LLMs": "L L Ms", "GPU": "G P U", "GPUs": "G P Us",
-    "CPU": "C P U", "CPUs": "C P Us", "API": "A P I", "APIs": "A P Is", "GPT": "G P T", "AI": "A I",
-    "LoRA": "Lora", "RAG": "rag", "VRAM": "V ram", "RAM": "ram", "SQL": "sequel", "GUI": "gooey",
-    "CUDA": "kooda", "TPU": "T P U", "NLP": "N L P", "ML": "M L", "FFN": "F F N",
+    # Plain AI, LLM, GPU, CPU, API, GPT, TPU, NLP, ML are already spoken smoothly by the TTS (espeak spells them
+    # with natural stress). Spaced letters are WORSE: "A I" -> "uh eye", "A.I." -> pauses. Only fix what it gets wrong.
+    "MoE": "M O E", "MoEs": "M O Es",
+    "AIs": "AIs", "LLMs": "L L Ms", "GPUs": "G P Us", "CPUs": "C P Us", "APIs": "ay P Is",
+    "LoRA": "LoRA", "RAG": "rag", "VRAM": "V ram", "RAM": "ram", "SQL": "sequel", "GUI": "gooey",
+    "CUDA": "kooda", "FFN": "F F N",
 }
-# short ALL-CAPS-ish words that are real words / names, not to be spelled out
-NOT_ACRONYMS = {"NASA", "NATO", "OK", "UNESCO", "LEGO", "WIRED", "IKEA"}
+# all-caps words the TTS already reads well (or real words / names): never spelled out letter by letter
+NOT_ACRONYMS = {"NASA", "NATO", "OK", "UNESCO", "LEGO", "WIRED", "IKEA",
+                "AI", "AIs", "LLM", "GPU", "CPU", "API", "GPT", "TPU", "NLP", "ML", "RAG", "RAM", "LoRA"}
 
 
 def _spell(m: re.Match) -> str:
@@ -26,7 +29,7 @@ def _spell(m: re.Match) -> str:
         return w
     caps = sum(1 for c in w if c.isupper())
     if len(w) <= 5 and caps >= 2:
-        return " ".join(w.upper())
+        return " ".join("ay" if c == "A" else c for c in w.upper())
     return w
 
 

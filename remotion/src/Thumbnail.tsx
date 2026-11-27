@@ -23,7 +23,7 @@ export const ThumbnailView: React.FC<ThumbProps> = ({title, highlight, image, st
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
       {image ? <Img src={staticFile(image)} style={{width: '100%', height: '100%', objectFit: 'cover', transform: 'scale(1.08)'}} /> : null}
-      <AbsoluteFill style={{background: 'linear-gradient(rgba(0,0,0,0.35), rgba(0,0,0,0.55) 50%, rgba(0,0,0,0.75))'}} />
+      <AbsoluteFill style={{background: 'linear-gradient(rgba(0,0,0,0.1), rgba(0,0,0,0.3) 50%, rgba(0,0,0,0.45))'}} />
       <AbsoluteFill
         style={{
           justifyContent: 'center',
