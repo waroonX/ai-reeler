@@ -1,4 +1,4 @@
-﻿"""Topic -> finished 9:16 MP4.
+"""Topic -> finished 9:16 MP4.
 
 Usage: uv run python pipeline/make_reel.py "topic" [--template NAME] [--seconds 25] [--scenes 5]
                                            [--voice af_heart | --clone NAME] [--no-images]
@@ -21,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import templates  # noqa: E402
 from images import make_image  # noqa: E402
 from script import generate_script  # noqa: E402
+import socials  # noqa: E402
+from align import align_captions  # noqa: E402
 from textnorm import normalize  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -123,7 +125,7 @@ def main():
     (out / "images").mkdir(parents=True, exist_ok=True)
     print(f"template: {a.template or '(default)'} | {seconds}s, {n_scenes} scenes | output: {out}")
 
-    print("[1/5] script", flush=True)
+    print("[1/6] script", flush=True)
     if a.reuse_script:
         script = json.loads(Path(a.reuse_script).read_text(encoding="utf-8"))
     else:
@@ -131,7 +133,8 @@ def main():
                                  wps=t["script"]["words_per_second"])
     (out / "script.json").write_text(json.dumps(script, indent=2), encoding="utf-8")
 
-    print("[2/5] voiceover" + (f" (cloned: {clone})" if clone else f" (kokoro: {voice})"), flush=True)
+    pron = script.get("pronounce") or {}  # optional per-script pronunciation overrides
+    print("[2/6] voiceover" + (f" (cloned: {clone})" if clone else f" (kokoro: {voice})"), flush=True)
     m = ROOT / "models" / "kokoro"
     kokoro = None if clone else Kokoro(str(m / "kokoro-v1.0.onnx"), str(m / "voices-v1.0.bin"))
 
@@ -141,7 +144,7 @@ def main():
             sys.exit(f"Voice '{clone}' not found at {ref}. Run: uv run python pipeline/voice.py add {clone} <recording>")
         tmp = out / "clone"
         tmp.mkdir(exist_ok=True)
-        jobs = [{"text": normalize(s["narration"]), "out": str(tmp / f"s{i}.wav")} for i, s in enumerate(script["scenes"])]
+        jobs = [{"text": normalize(s["narration"], pron), "out": str(tmp / f"s{i}.wav")} for i, s in enumerate(script["scenes"])]
         (tmp / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
         env = {**os.environ, "TQDM_DISABLE": "1", "HF_HOME": str(ROOT.parent / "cache" / "huggingface")}
         subprocess.run([str(CLONE_PY), str(Path(__file__).parent / "clone_tts.py"), str(ref), str(tmp / "jobs.json")],
@@ -159,7 +162,7 @@ def main():
         lang = "en-gb" if voice.startswith("b") else "en-us"
         chunks, total = [], 0.0
         for s in script["scenes"]:
-            samples, sr_ = kokoro.create(normalize(s["narration"]), voice=voice, speed=speed, lang=lang)
+            samples, sr_ = kokoro.create(normalize(s["narration"], pron), voice=voice, speed=speed, lang=lang)
             samples = trim(samples, sr_)
             dur = len(samples) / sr_
             chunks.append((samples, dur, s))
@@ -182,7 +185,8 @@ def main():
     for i, (samples, dur, s) in enumerate(chunks_raw):
         chunks += [samples.astype(np.float32), np.zeros(int(gap * sr), dtype=np.float32)]
         extra = lead if i == 0 else 0.0  # first scene also covers the lead-in
-        scenes.append({"start": tpos, "dur": dur + gap + extra, "text": s.get(text_key, ""), "prompt": s["image_prompt"]})
+        scenes.append({"start": tpos, "dur": dur + gap + extra, "text": s.get(text_key, ""), "prompt": s["image_prompt"],
+                       "narration": s["narration"]})
         tpos += dur + gap + extra
     total = tpos + tail
     scenes[-1]["dur"] += tail
@@ -193,11 +197,16 @@ def main():
     if not seconds - 8 <= total <= seconds + 8:
         print(f"  WARNING: {total:.1f}s is far from the {seconds}s target")
 
-    print("[3/5] captions", flush=True)
+    print("[3/6] captions", flush=True)
     run(["ffmpeg", "-y", "-loglevel", "error", "-i", out / "voice.wav", "-ar", "16000", "-ac", "1", out / "voice16k.wav"])
-    run(["node", "transcribe.mjs", out / "voice16k.wav", out / "captions.json"], cwd=ROOT / "remotion")
+    run(["node", "transcribe.mjs", out / "voice16k.wav", out / "captions_raw.json"], cwd=ROOT / "remotion")
+    raw = json.loads((out / "captions_raw.json").read_text(encoding="utf-8"))
+    # show the script's own words (whisper only supplies timing), so "MoE" is never shown as "smoke E"
+    caps = align_captions(raw, scenes, pron)
+    (out / "captions.json").write_text(json.dumps(caps), encoding="utf-8")
+    print(f"  {len(caps)} caption words aligned to the script")
 
-    print("[4/5] images", flush=True)
+    print("[4/6] images", flush=True)
     for i, s in enumerate(scenes):
         img = out / "images" / f"scene{i}.jpg"
         ok = use_images and (img.exists() or make_image(s["prompt"], img, provider=t["images"]["provider"],
@@ -215,10 +224,17 @@ def main():
             audio_file = "mix.wav"
             (out / "music.txt").write_text(f"Music: {track['credit']} - {track['license']}\n", encoding="utf-8")
 
-    print("[5/5] render", flush=True)
+    print("[5/6] thumbnail + render", flush=True)
+    cf = int(t["video"].get("cover_frames", 12))  # frames of thumbnail at the very start of the video (0 = off)
+    ti = int(script.get("thumbnail_scene", 0))
+    ti = ti if 0 <= ti < len(scenes) else 0
+    cover = {"title": script.get("thumbnail_title") or script["title"], "highlight": script.get("thumbnail_highlight", ""),
+             "image": scenes[ti]["image"], "style": t["style"]}
     props = {
         "title": script["title"],
-        "totalFrames": int(total * FPS),
+        "totalFrames": int(total * FPS) + cf,
+        "cover": cover,
+        "coverFrames": cf,
         "audio": audio_file,
         "scenes": [
             {"startFrame": int(s["start"] * FPS), "durationFrames": max(1, int(round(s["dur"] * FPS))),
@@ -229,10 +245,16 @@ def main():
         "style": t["style"],
     }
     (out / "props.json").write_text(json.dumps(props), encoding="utf-8")
+    (out / "thumb_props.json").write_text(json.dumps(cover), encoding="utf-8")
+    run(["npx", "remotion", "still", "src/index.ts", "Thumbnail", out / "thumbnail.png",
+         f"--props={out / 'thumb_props.json'}", f"--public-dir={out}", "--log=error"], cwd=ROOT / "remotion")
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", out / "thumbnail.png", "-q:v", "2", out / "thumbnail.jpg"])
     final = out / "final.mp4"
     run(["npx", "remotion", "render", "src/index.ts", "Reel", final, f"--props={out / 'props.json'}",
          f"--public-dir={out}", "--log=error"], cwd=ROOT / "remotion")
-    print(f"\nDone: {final}")
+    print("[6/6] socials", flush=True)
+    socials.build(out)
+    print(f"\nDone: {final}\nThumbnail: {out / 'thumbnail.png'}\nSocials: {out / 'socials.txt'}")
 
 
 if __name__ == "__main__":

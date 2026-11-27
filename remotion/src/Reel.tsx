@@ -11,6 +11,7 @@ import {
   useVideoConfig,
 } from 'remotion';
 import {font} from './fonts';
+import {ThumbnailView, ThumbProps} from './Thumbnail';
 
 export type SceneProps = {startFrame: number; durationFrames: number; text: string; image: string | null};
 export type CaptionToken = {text: string; startMs: number; endMs: number};
@@ -97,6 +98,8 @@ export type ReelProps = {
   scenes: SceneProps[];
   captions: CaptionToken[];
   style?: ReelStyle;
+  cover?: ThumbProps; // thumbnail shown for the first coverFrames frames
+  coverFrames?: number;
 };
 
 type S = typeof DEFAULT_STYLE;
@@ -334,18 +337,25 @@ const Watermark: React.FC<{st: S}> = ({st}) => {
   );
 };
 
-const Progress: React.FC<{st: S}> = ({st}) => {
+const Progress: React.FC<{st: S; skip: number}> = ({st, skip}) => {
   const frame = useCurrentFrame();
   const {durationInFrames} = useVideoConfig();
   return (
-    <div style={{position: 'absolute', left: 0, bottom: 0, height: 12, width: `${(frame / durationInFrames) * 100}%`, background: st.progressBar.color}} />
+    <div style={{position: 'absolute', left: 0, bottom: 0, height: 12, width: `${(frame / Math.max(1, durationInFrames - skip)) * 100}%`, background: st.progressBar.color}} />
   );
 };
 
-export const Reel: React.FC<ReelProps> = ({scenes, captions, audio, style}) => {
+export const Reel: React.FC<ReelProps> = ({scenes, captions, audio, style, cover, coverFrames}) => {
   const st = merge(style);
+  const cf = cover && coverFrames ? coverFrames : 0;
   return (
     <AbsoluteFill style={{backgroundColor: '#000'}}>
+      {cf > 0 && cover ? (
+        <Sequence from={0} durationInFrames={cf}>
+          <ThumbnailView {...cover} style={style} />
+        </Sequence>
+      ) : null}
+      <Sequence from={cf}>
       {scenes.map((s, i) => {
         // with crossfade, each scene stays on screen under the next one while that one fades in
         const extra = st.motion.transition === 'crossfade' && i < scenes.length - 1 ? st.motion.overlap : 0;
@@ -364,8 +374,9 @@ export const Reel: React.FC<ReelProps> = ({scenes, captions, audio, style}) => {
       {st.watermark.enabled && st.watermark.text ? <Watermark st={st} /> : null}
       {st.captions.enabled ? <Captions tokens={captions} st={st} /> : null}
       {st.mascot.enabled ? <Character tokens={captions} st={st} /> : null}
-      {st.progressBar.enabled ? <Progress st={st} /> : null}
+      {st.progressBar.enabled ? <Progress st={st} skip={cf} /> : null}
       {audio ? <Audio src={staticFile(audio)} /> : null}
+      </Sequence>
     </AbsoluteFill>
   );
 };

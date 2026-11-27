@@ -5,6 +5,7 @@
   .\reel.ps1 make "topic" [--template NAME] [...]     make a reel (see pipeline/make_reel.py)
   .\reel.ps1 template list|show|new|add-ref|validate|preview ...
   .\reel.ps1 voice list|add|samples ...
+  .\reel.ps1 socials <slug>                           rebuild output\<slug>\socials.txt from script.json
   .\reel.ps1 analyze <video> <out_dir>                analyze one video without a template
 #>
 $ErrorActionPreference = 'Continue'
@@ -26,9 +27,9 @@ $env:PYTHONIOENCODING = 'utf-8'
 $env:Path = "$Base\tools\uv;$Base\tools\ollama;" + $env:Path
 
 $uv = "$Base\tools\uv\uv.exe"
-$map = @{ doctor = 'doctor.py'; make = 'make_reel.py'; template = 'templates.py'; voice = 'voice.py'; analyze = 'analyze_ref.py' }
+$map = @{ doctor = 'doctor.py'; make = 'make_reel.py'; template = 'templates.py'; voice = 'voice.py'; analyze = 'analyze_ref.py'; socials = 'socials.py' }
 if ($args.Count -eq 0 -or -not $map.ContainsKey($args[0])) {
-  Get-Content $PSCommandPath | Select-Object -Skip 1 -First 9
+  Get-Content $PSCommandPath | Select-Object -Skip 1 -First 10
   exit 1
 }
 Push-Location "$Base\ai-reeler"

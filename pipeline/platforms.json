@@ -1,0 +1,35 @@
+{
+  "checked": "2026-11-26",
+  "note": "Community/secondary sources, not official docs. Re-verify in each app's help center now and then; edit limits here and socials.py follows.",
+  "youtube_shorts": {
+    "title_max": 100, "title_ideal": 40,
+    "description_max": 5000, "description_visible": 150,
+    "hashtags_ideal_max": 5, "hashtags_hard_max": 15,
+    "tags_max_chars": 500,
+    "tips": [
+      "Put hashtags at the END of the description; YouTube shows the first 3 above the title.",
+      "More than 15 hashtags and YouTube ignores all of them.",
+      "Titles over ~40 chars are cut off in the Shorts feed; keep the hook first.",
+      "Upload thumbnail.png as the cover if Studio offers it for this Short; the video also starts with the cover frame."
+    ]
+  },
+  "instagram_reels": {
+    "caption_max": 2200, "caption_visible": 125,
+    "hashtags_hard_max": 5,
+    "tips": [
+      "Instagram limits posts and Reels to 5 hashtags (Dec 2025). Extra tags are dropped here.",
+      "Instagram search is keyword based: put the topic words in the first line.",
+      "Pick the cover from thumbnail.png (Edit cover > Add from camera roll)."
+    ]
+  },
+  "snapchat_spotlight": {
+    "caption_max": 160, "caption_ideal": 100,
+    "topics_max": 3,
+    "tips": [
+      "Spotlight has a caption only (no separate title or description), about 160 characters.",
+      "Snapchat calls tags #topics; they count inside the 160 characters. Keep to 3 or fewer.",
+      "No links; keep emoji and special characters light so nothing is stripped.",
+      "Add the topics in the Spotlight topics field when the app asks, not only in the text."
+    ]
+  }
+}
