@@ -15,3 +15,15 @@ Local, free pipeline for 2D vertical AI reels (1080x1920, 20-30 s). Everything l
 and `socials.txt` (YouTube Shorts / Instagram Reels / Snapchat Spotlight copy checked against `pipeline/platforms.json`;
 rebuild with `reel.ps1 socials <slug>`). Captions are aligned to the script text (`pipeline/align.py`); acronyms and
 model sizes are normalised in `pipeline/textnorm.py` (per-script overrides: `"pronounce"` in script.json).
+
+## Images: hybrid
+Symbol/object scenes use the free Flux model (template `images.model`). Scenes with people look bad there, so generate those in the user's
+ChatGPT via Claude in Chrome (always the SAME chat), download, and import: `uv run python pipeline/import_image.py <slug> <scene> <file> [--move]`
+(center-crops to 1080x1920 into `output/<slug>/images/scene<N>.jpg`; make_reel reuses existing scene images).
+
+## Image skills (.claude/skills, from hassancs91/claude-image-generation, MIT)
+Pick the tool per scene:
+- **level-2-image-generator** (Three.js, Windows port via headless Chrome): clean 3D objects/symbols (padlock, chip, bulb). Native 1080x1920, no AI artifacts. `scripts/render.mjs <scene.mjs> <out.png>`, then `pipeline/import_image.py`.
+- **Cloudflare Workers AI** (`pipeline/images.py`, `images.provider: auto`): used first when `CF_ACCOUNT_ID` + `CF_API_TOKEN` (Workers AI: Edit) are in `.env`, else Pollinations Flux. Level-3 skill is the standalone CLI.
+- **ChatGPT via Claude in Chrome** (same chat): scenes with people.
+- **level-1-image-generator** (Pillow): designed cards, thumbnails, typographic/quote graphics.
