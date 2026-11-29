@@ -133,6 +133,20 @@ def main():
                                  wps=t["script"]["words_per_second"])
     (out / "script.json").write_text(json.dumps(script, indent=2), encoding="utf-8")
 
+    # per-quote mood (e.g. sad / warm / calm): picks the voice reference, emotion settings and music mood
+    mood = script.get("mood")
+    md = (t.get("moods") or {}).get(mood) if mood else None
+    if mood and not md:
+        print(f"  WARNING: mood '{mood}' not in template moods; using defaults")
+    if md:
+        if md.get("voice") and not a.voice and not a.clone:
+            clone = md["voice"]
+        if md.get("exaggeration") is not None:
+            os.environ["CB_EXAGGERATION"] = str(md["exaggeration"])
+        if md.get("cfg") is not None:
+            os.environ["CB_CFG"] = str(md["cfg"])
+        print(f"  mood: {mood} -> voice {clone}, exaggeration {md.get('exaggeration')}, cfg {md.get('cfg')}, music {md.get('music')}")
+
     pron = script.get("pronounce") or {}  # optional per-script pronunciation overrides
     print("[2/6] voiceover" + (f" (cloned: {clone})" if clone else f" (kokoro: {voice})"), flush=True)
     m = ROOT / "models" / "kokoro"
@@ -215,7 +229,11 @@ def main():
         print(f"  scene {i}: {'ok' if ok else 'gradient fallback'}", flush=True)
 
     audio_file = "voice.wav"
-    mu = t.get("music", {})
+    mu = dict(t.get("music", {}))
+    if md and md.get("music"):
+        mu["mood"] = md["music"]
+    if md and md.get("music_volume") is not None:
+        mu["volume"] = md["music_volume"]
     if mu.get("enabled"):
         track = pick_music(mu, slug)
         if track:
