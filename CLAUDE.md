@@ -27,3 +27,6 @@ Pick the tool per scene:
 - **Cloudflare Workers AI** (`pipeline/images.py`, `images.provider: auto`): used first when `CF_ACCOUNT_ID` + `CF_API_TOKEN` (Workers AI: Edit) are in `.env`, else Pollinations Flux. Level-3 skill is the standalone CLI.
 - **ChatGPT via Claude in Chrome** (same chat): scenes with people.
 - **level-1-image-generator** (Pillow): designed cards, thumbnails, typographic/quote graphics.
+
+## Standing QA rule (every reel, every template)
+Always check the generated images (view each scene image; redo vague, off-topic, garbled or distorted ones) and check the voice and its fluency (whisper transcript vs script, phonemes of acronyms, odd pauses, speaking rate, no unwanted speed-up) before delivering. Say what was checked.
