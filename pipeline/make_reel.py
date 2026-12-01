@@ -98,6 +98,20 @@ def guidance_from(t: dict) -> str:
     return "\n".join(lines)
 
 
+def tail_burst(samples, sr, gap=0.8, thr_db=-40.0) -> bool:
+    """True if a clip has a long silence in the middle followed by more speech (cloned voices sometimes repeat the last words)."""
+    hop = int(sr * 0.02)
+    n = len(samples) // hop
+    if n < 10:
+        return False
+    rms = np.sqrt(np.mean(samples[: n * hop].reshape(n, hop) ** 2, axis=1) + 1e-12)
+    speech = 20 * np.log10(rms) > thr_db
+    idx = np.where(speech)[0]
+    if len(idx) < 2:
+        return False
+    return bool(np.max(np.diff(idx)) * 0.02 >= gap)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("topic")
@@ -159,15 +173,34 @@ def main():
         tmp = out / "clone"
         tmp.mkdir(exist_ok=True)
         jobs = [{"text": normalize(s["narration"], pron), "out": str(tmp / f"s{i}.wav")} for i, s in enumerate(script["scenes"])]
-        (tmp / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
         env = {**os.environ, "TQDM_DISABLE": "1", "HF_HOME": str(ROOT.parent / "cache" / "huggingface")}
-        subprocess.run([str(CLONE_PY), str(Path(__file__).parent / "clone_tts.py"), str(ref), str(tmp / "jobs.json")],
-                       check=True, env=env)
-        chunks, total = [], 0.0
-        for j, s in zip(jobs, script["scenes"]):
+
+        def run(todo):
+            (tmp / "jobs.json").write_text(json.dumps(todo), encoding="utf-8")
+            subprocess.run([str(CLONE_PY), str(Path(__file__).parent / "clone_tts.py"), str(ref), str(tmp / "jobs.json")],
+                           check=True, env=env)
+
+        def load(j):
             samples, sr_ = sf.read(j["out"], dtype="float32")
             samples = trim(samples, sr_)
-            dur = len(samples) / sr_
+            return samples, sr_, len(samples) / sr_
+
+        # reuse lines already rendered (delete clone/sN.wav to redo one); render the rest
+        run([j for j in jobs if not Path(j["out"]).exists()]) if any(not Path(j["out"]).exists() for j in jobs) else None
+        # QA: cloned voices sometimes repeat or ramble on short lines. Re-render lines far longer than their word count suggests.
+        for attempt in range(3):
+            spw = sorted(load(j)[2] / max(1, len(j["text"].split())) for j in jobs)
+            med = spw[len(spw) // 2]
+            bad = [j for j in jobs if load(j)[2] > 1.6 * med * len(j["text"].split()) + 0.8 or tail_burst(load(j)[0], load(j)[1])]
+            if not bad:
+                break
+            print(f"  voice QA: re-rendering {len(bad)} over-long line(s) (attempt {attempt + 1}): {[b['text'] for b in bad]}", flush=True)
+            for b in bad:
+                Path(b["out"]).unlink(missing_ok=True)
+            run(bad)
+        chunks, total = [], 0.0
+        for j, s in zip(jobs, script["scenes"]):
+            samples, sr_, dur = load(j)
             chunks.append((samples, dur, s))
             total += dur + GAP
         return chunks, sr_, total
