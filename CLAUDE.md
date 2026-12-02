@@ -31,3 +31,4 @@ Pick the tool per scene:
 ## Standing QA rule (every reel, every template)
 Always check the generated images (view each scene image; redo vague, off-topic, garbled or distorted ones) and check the voice and its fluency (whisper transcript vs script, phonemes of acronyms, odd pauses, speaking rate, no unwanted speed-up) before delivering. Say what was checked.
 Image-to-speech match: one scene per sentence/idea (3-5 s each); each image must literally show what is being said at that moment, and every image is reviewed against its own narration line (not just for quality). Redo generic or decorative ones.
+Image prompts: follow docs/image-prompting.md (one everyday recognisable object per scene, review each image against its own narration with `pipeline/review_images.py`, redo with `pipeline/regen_images.py`); the `image-prompter` agent does this.
