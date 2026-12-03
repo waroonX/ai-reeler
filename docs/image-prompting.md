@@ -36,4 +36,12 @@ Did not work ("Best ways to manage context" first version): abstract metaphors t
 - Same look as the other scenes?
 Anything "no" -> rewrite the prompt (new subject idea, not just a new seed) and regenerate that scene only:
 `uv run python pipeline/regen_images.py <slug> 3 7` then `uv run python pipeline/review_images.py <slug>` and look at `output/<slug>/image_review.png`.
-Max 3 attempts per scene, then pick the most literal option and report it.
+Max 2 attempts per scene (the free quotas are limited), then pick the best existing image and report what is still weak.
+
+## House style (decided by Varun, 2026-12-03)
+Match the approved "Ways of deploying an AI model" reel: FLAT 2D vector, simple solid colors
+(warm yellow/orange accents), dark muted teal-navy background, minimal soft glow only on small
+details, one literal subject. NOT neon: no heavy glowing outlines, no rainbow gradients, no
+glossy 3D look. Never choose or change the visual style without asking.
+Prompt suffix for ChatGPT: "vertical 9:16, flat 2D vector illustration, simple solid colors with
+yellow and orange accents, dark muted teal-navy background, minimal glow, no text, no letters, no numbers".

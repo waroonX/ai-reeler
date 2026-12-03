@@ -50,7 +50,7 @@ def cloudflare(prompt: str, out: Path, seed: int = 1, style: str = STYLE, model:
     model = model or CF_DEFAULT_MODEL
     body = {"prompt": prompt + style}
     if "flux-1-schnell" in model:
-        body["steps"] = 6
+        body["steps"] = 4
     else:  # SDXL / Leonardo / DreamShaper accept a portrait size
         body.update(width=1024, height=1792, seed=seed)
     try:
@@ -61,7 +61,11 @@ def cloudflare(prompt: str, out: Path, seed: int = 1, style: str = STYLE, model:
         else:
             img = r.json().get("result", {}).get("image")
             if not img:
-                print("    cloudflare error:", str(r.json().get("errors") or r.text)[:200], flush=True)
+                errs = str(r.json().get("errors") or r.text)
+                if "4006" in errs or "daily free allocation" in errs:
+                    print("    !! CLOUDFLARE DAILY QUOTA USED UP (resets 00:00 UTC = 05:30 IST). Not retrying.", flush=True)
+                else:
+                    print("    cloudflare error:", errs[:200], flush=True)
                 return False
             out.write_bytes(base64.b64decode(img))
         return True
@@ -87,7 +91,7 @@ def _clean(out: Path) -> None:
         tmp.replace(out)
 
 
-def make_image(prompt: str, out: Path, provider: str = "auto", seed: int = 1, style: str | None = None, model: str | None = None) -> bool:
+def make_image(prompt: str, out: Path, provider: str = "auto", seed: int = 1, style: str | None = None, model: str | None = None, fallback: bool = True) -> bool:
     """provider: auto | cloudflare | pollinations. `model` is a Pollinations model, or a Cloudflare model when
     it starts with @cf/. Returns False on failure; the Remotion scene falls back to an animated gradient."""
     st = (", " + style) if style else STYLE
@@ -96,8 +100,9 @@ def make_image(prompt: str, out: Path, provider: str = "auto", seed: int = 1, st
         if cloudflare(prompt, out, seed, st, cf_model):
             _fit(out)
             return True
-        if provider == "cloudflare":
+        if provider == "cloudflare" or not fallback:
             return False
+        print("    !! falling back to Pollinations (lower quality, review this image carefully)", flush=True)
     ok = pollinations(prompt, out, seed, st, None if cf_model else model)
     if ok:
         _clean(out)

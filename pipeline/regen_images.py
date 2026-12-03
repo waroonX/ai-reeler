@@ -38,7 +38,9 @@ def main() -> None:
             if img.exists():
                 break
             images.make_image(s["image_prompt"], img, provider=tpl["images"].get("provider", "auto"), seed=i + 1 + attempt * 10,
-                              style=tpl["images"]["style"], model=tpl["images"].get("model"))
+                              style=tpl["images"]["style"], model=tpl["images"].get("model"), fallback=False)
+            if not img.exists() and not __import__("os").environ.get("CF_API_TOKEN"):
+                break
         print(f"scene {i}:", "ok" if img.exists() else "FAILED", flush=True)
 
 
