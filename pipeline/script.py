@@ -53,6 +53,9 @@ def _once(topic, words, n_scenes, guidance=""):
     out = {"title": data.get("title", topic), "scenes": scenes}
     if data.get("mood") in ("sad", "warm", "calm"):
         out["mood"] = data["mood"]
+    for k in ("thumbnail_title", "thumbnail_highlight", "thumbnail_kicker", "thumbnail_subtitle", "thumbnail_scene", "thumbnail_focus"):
+        if data.get(k) not in (None, ""):
+            out[k] = data[k]
     return out
 
 

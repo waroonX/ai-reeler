@@ -28,5 +28,7 @@ export const FONTS: Record<string, string> = {
   Impact: 'Impact, Arial Black, sans-serif',
 };
 
+cormorant('italic', {...opts, weights: ['500']}); // italic for highlighted words in spotlight thumbnails
+
 export const font = (name?: string) => FONTS[name ?? 'Impact'] ?? FONTS.Impact;
 export const FONT_NAMES = Object.keys(FONTS);
