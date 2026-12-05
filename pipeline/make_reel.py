@@ -113,7 +113,7 @@ def tail_burst(samples, sr, gap=0.8, thr_db=-40.0) -> bool:
     return bool(np.max(np.diff(idx)) * 0.02 >= gap)
 
 
-def finish(out, slug, t, script, scenes, total, audio_file, use_images):
+def finish(out, slug, t, script, scenes, total, audio_file, use_images, cover_frames=None):
     """Images, thumbnail, render, socials: shared by the TTS path and the --audio path."""
     print("[4/6] images", flush=True)
     for i, s in enumerate(scenes):
@@ -124,7 +124,7 @@ def finish(out, slug, t, script, scenes, total, audio_file, use_images):
         print(f"  scene {i}: {'ok' if ok else 'gradient fallback'}", flush=True)
 
     print("[5/6] thumbnail + render", flush=True)
-    cf = int(t["video"].get("cover_frames", 12))  # frames of thumbnail at the very start of the video (0 = off)
+    cf = cover_frames if cover_frames is not None else int(t["video"].get("cover_frames", 12))  # thumbnail frames at the start (0 = off)
     ti = int(script.get("thumbnail_scene", 0))
     ti = ti if 0 <= ti < len(scenes) else 0
     cover = {"title": script.get("thumbnail_title") or script["title"], "highlight": script.get("thumbnail_highlight", ""),
@@ -184,12 +184,32 @@ def prepare_audio(src, out, script, pron, t):
         if "]" in x or ")" in x:
             skip = False
     voice_end = keep[-1]["endMs"] / 1000
+    # whisper.cpp spreads words evenly over each segment, so its word times run early (on a Suno track the first word
+    # came out ~2 s early). The loudness of the track gives the real timing: where the voice first comes in, and where
+    # each line starts again after a pause.
+    a16, sr16 = sf.read(out / "voice16k.wav", dtype="float32")
+    hop = int(sr16 * 0.05)
+    nf = len(a16) // hop
+    db = 20 * np.log10(np.sqrt((a16[: nf * hop].reshape(nf, hop) ** 2).mean(1)) + 1e-9)
+    head = db[: int(15 / 0.05)]
+    onset = next((i * 0.05 for i, d in enumerate(head) if d >= head.max() - 24), 0.0)
+    lead = max(0.0, onset - 0.15)  # the track is cut here; the thumbnail is shown over this time instead
+
+    def rise_near(tgt, lo=-0.3, hi=1.2):
+        """Time of the sharpest jump in loudness (a line starting after a pause) near tgt, or None."""
+        best, bi = 5.0, None
+        for i in range(max(8, int((tgt + lo) / 0.05)), min(nf, int((tgt + hi) / 0.05) + 1)):
+            if db[i] - db[i - 8:i].min() >= 8 and db[i] - db[i - 1] > best:
+                best, bi = db[i] - db[i - 1], i
+        return None if bi is None else bi * 0.05
+
     tail = float(t["video"].get("audio_tail", 3.5))
     fade = float(t["video"].get("audio_fade", 2.0))
     total = min(src_dur, voice_end + tail)
-    print(f"  audio: {src_dur:.1f}s track, last word ends {voice_end:.1f}s -> cut at {total:.1f}s, fade {fade:.1f}s")
-    run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-t", f"{total:.3f}", "-af",
-         f"aresample=48000,aformat=channel_layouts=stereo,afade=t=out:st={max(0.0, total - fade):.3f}:d={fade}",
+    print(f"  audio: {src_dur:.1f}s track, voice comes in at {onset:.1f}s, last word ends {voice_end:.1f}s -> "
+          f"keep {lead:.1f}-{total:.1f}s, fade {fade:.1f}s")
+    run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{lead:.3f}", "-i", src, "-t", f"{total - lead:.3f}", "-af",
+         f"aresample=48000,aformat=channel_layouts=stereo,afade=t=out:st={max(0.0, total - lead - fade):.3f}:d={fade}",
          "-ar", "48000", out / "mix.wav"])
     # scene starts: align all script letters against all heard letters, take the time of each scene's first letter
     wl, wtimes = [], []
@@ -207,22 +227,30 @@ def prepare_audio(src, out, script, pron, t):
     for x, y, n in difflib.SequenceMatcher(None, sl, "".join(wl), autojunk=False).get_matching_blocks():
         for k in range(n):
             at[x + k] = wtimes[y + k] / 1000
-    starts = []
+    est = []
     for fi in first_idx:
         j = fi
         while j < len(at) and at[j] is None:
             j += 1
-        starts.append(at[j] if j < len(at) else voice_end)
-    starts = [0.0] + [max(0.0, x - 0.2) for x in starts[1:]]
+        est.append(at[j] if j < len(at) else voice_end)
+    starts = [onset]
+    for w in est[1:]:
+        r = rise_near(w)
+        x = r if r is not None else w + 0.3  # no clear restart in the audio: whisper runs early, so nudge later
+        starts.append(max(x, starts[-1] + 1.0))
+    print("  line starts in the track (whisper -> used):", [f"{w:.1f}->{x:.1f}" for w, x in zip(est, starts)])
+    starts = [0.0] + [x - lead for x in starts[1:]]  # times in the cut track
+    total -= lead
     scenes = []
     for i, sc in enumerate(script["scenes"]):
         end = starts[i + 1] if i + 1 < len(starts) else total
         scenes.append({"start": starts[i], "dur": end - starts[i], "text": sc.get("narration" if t["video"].get("text_from") == "narration" else "on_screen_text", ""),
                        "prompt": sc["image_prompt"], "narration": sc["narration"]})
-    print("  scene starts:", [round(x["start"], 1) for x in scenes])
-    caps = align_captions(keep, scenes, pron)
+    shifted = [{**tok, "startMs": tok["startMs"] - lead * 1000, "endMs": tok["endMs"] - lead * 1000} for tok in keep]
+    caps = align_captions(shifted, scenes, pron)
     (out / "captions.json").write_text(json.dumps(caps), encoding="utf-8")
-    return scenes, total
+    cover = max(int(t["video"].get("cover_frames", 12)), int(round(lead * FPS)))
+    return scenes, total, cover
 
 
 def main():
@@ -278,8 +306,8 @@ def main():
     pron = script.get("pronounce") or {}  # optional per-script pronunciation overrides
     if a.audio:
         print("[2/6] audio track (no TTS, no music bed)", flush=True)
-        scenes, total = prepare_audio(a.audio, out, script, pron, t)
-        finish(out, slug, t, script, scenes, total, "mix.wav", use_images)
+        scenes, total, cover = prepare_audio(a.audio, out, script, pron, t)
+        finish(out, slug, t, script, scenes, total, "mix.wav", use_images, cover_frames=cover)
         return
     print("[2/6] voiceover" + (f" (cloned: {clone})" if clone else f" (kokoro: {voice})"), flush=True)
     m = ROOT / "models" / "kokoro"
