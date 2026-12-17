@@ -49,13 +49,17 @@ def cloudflare(prompt: str, out: Path, seed: int = 1, style: str = STYLE, model:
         return False
     model = model or CF_DEFAULT_MODEL
     body = {"prompt": prompt + style}
+    form = None
     if "flux-1-schnell" in model:
         body["steps"] = 4
+    elif "flux-2" in model:  # FLUX.2 (dev / klein) takes multipart form fields, 768x1344 portrait; scaled up by _fit
+        form = {"prompt": (None, body["prompt"]), "width": (None, "768"), "height": (None, "1344")}
     else:  # SDXL / Leonardo / DreamShaper accept a portrait size
         body.update(width=1024, height=1792, seed=seed)
     try:
         r = requests.post(f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}",
-                          headers={"Authorization": f"Bearer {tok}"}, json=body, timeout=180)
+                          headers={"Authorization": f"Bearer {tok}"}, timeout=180,
+                          **({"files": form} if form else {"json": body}))
         if r.headers.get("content-type", "").startswith("image"):
             out.write_bytes(r.content)
         else:

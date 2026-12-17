@@ -21,6 +21,10 @@ def main() -> None:
     if "--template" in sys.argv:
         tpl_name = sys.argv[sys.argv.index("--template") + 1]
         args = [a for a in args if a != tpl_name]
+    model_override = None  # --model @cf/...: use this Cloudflare model instead of the template's images.model
+    if "--model" in sys.argv:
+        model_override = sys.argv[sys.argv.index("--model") + 1]
+        args = [a for a in args if a != model_override]
     if not args:
         sys.exit(__doc__)
     out = Path(args[0]) if Path(args[0]).exists() else ROOT / "output" / args[0]
@@ -38,7 +42,7 @@ def main() -> None:
             if img.exists():
                 break
             images.make_image(s["image_prompt"], img, provider=tpl["images"].get("provider", "auto"), seed=i + 1 + attempt * 10,
-                              style=tpl["images"]["style"], model=tpl["images"].get("model"), fallback=False)
+                              style=tpl["images"]["style"], model=model_override or tpl["images"].get("model"), fallback=False)
             if not img.exists() and not __import__("os").environ.get("CF_API_TOKEN"):
                 break
         print(f"scene {i}:", "ok" if img.exists() else "FAILED", flush=True)

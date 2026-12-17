@@ -13,7 +13,7 @@ import {
 import {font} from './fonts';
 import {ThumbnailView, ThumbProps} from './Thumbnail';
 
-export type SceneProps = {startFrame: number; durationFrames: number; text: string; image: string | null};
+export type SceneProps = {startFrame: number; durationFrames: number; text: string; image: string | null; textDelay?: number /* frames; overrides headline.delay */};
 export type CaptionToken = {text: string; startMs: number; endMs: number};
 
 /** Everything a template can control. All fields optional; DEFAULT_STYLE fills the gaps. */
@@ -137,7 +137,8 @@ const Scene: React.FC<{scene: SceneProps; index: number; st: S}> = ({scene, inde
   const [c1, c2] = st.background[index % st.background.length];
   const h = st.headline;
   const pop = spring({frame: frame - 4, fps, config: {damping: 12}});
-  const rv = interpolate(frame, [h.delay, h.delay + 28], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
+  const hd = scene.textDelay ?? h.delay;
+  const rv = interpolate(frame, [hd, hd + 28], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
   const headTransform =
     h.animation === 'pop'
       ? `scale(${0.6 + 0.4 * pop})`

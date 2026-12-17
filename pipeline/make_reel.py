@@ -143,7 +143,7 @@ def finish(out, slug, t, script, scenes, total, audio_file, use_images, cover_fr
         "audio": audio_file,
         "scenes": [
             {"startFrame": int(s["start"] * FPS), "durationFrames": max(1, int(round(s["dur"] * FPS))),
-             "text": s["text"], "image": s["image"]}
+             "text": s["text"], "image": s["image"], **({"textDelay": s["text_delay"]} if "text_delay" in s else {})}
             for s in scenes
         ],
         "captions": json.loads((out / "captions.json").read_text(encoding="utf-8")),
@@ -183,6 +183,10 @@ def prepare_audio(src, out, script, pron, t):
             keep.append(tok)
         if "]" in x or ")" in x:
             skip = False
+    # whisper sometimes hallucinates a stray word over the closing music (one token stretched over several seconds):
+    # drop trailing punctuation and over-long tokens so the real last word decides where the track is cut
+    while len(keep) > 1 and (not re.search(r"[A-Za-z0-9]", keep[-1]["text"]) or keep[-1]["endMs"] - keep[-1]["startMs"] > 2500):
+        keep.pop()
     voice_end = keep[-1]["endMs"] / 1000
     # whisper.cpp spreads words evenly over each segment, so its word times run early (on a Suno track the first word
     # came out ~2 s early). The loudness of the track gives the real timing: where the voice first comes in, and where
@@ -193,7 +197,11 @@ def prepare_audio(src, out, script, pron, t):
     db = 20 * np.log10(np.sqrt((a16[: nf * hop].reshape(nf, hop) ** 2).mean(1)) + 1e-9)
     head = db[: int(15 / 0.05)]
     onset = next((i * 0.05 for i, d in enumerate(head) if d >= head.max() - 24), 0.0)
-    lead = max(0.0, onset - 0.15)  # the track is cut here; the thumbnail is shown over this time instead
+    intro = float(t["video"].get("audio_intro", 0.15))  # music kept before the voice comes in
+    lead = max(0.0, onset - intro)  # the track is cut here (a long music-only start is removed)
+    text_lead = t["video"].get("text_lead")  # seconds the text appears BEFORE the voice reads it (None = old behaviour)
+    # a track that starts on the voice cannot have text before it: pad the start with a little silence so the first line's text can lead too
+    pad = max(0.0, float(text_lead) + 0.1 - (onset - lead)) if text_lead is not None else 0.0
 
     def rise_near(tgt, lo=-0.3, hi=1.2):
         """Time of the sharpest jump in loudness (a line starting after a pause) near tgt, or None."""
@@ -208,8 +216,9 @@ def prepare_audio(src, out, script, pron, t):
     total = min(src_dur, voice_end + tail)
     print(f"  audio: {src_dur:.1f}s track, voice comes in at {onset:.1f}s, last word ends {voice_end:.1f}s -> "
           f"keep {lead:.1f}-{total:.1f}s, fade {fade:.1f}s")
-    run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{lead:.3f}", "-i", src, "-t", f"{total - lead:.3f}", "-af",
-         f"aresample=48000,aformat=channel_layouts=stereo,afade=t=out:st={max(0.0, total - lead - fade):.3f}:d={fade}",
+    padf = f"adelay={int(pad * 1000)}:all=1," if pad > 0 else ""
+    run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{lead:.3f}", "-i", src, "-t", f"{total - lead + pad:.3f}", "-af",
+         f"aresample=48000,aformat=channel_layouts=stereo,{padf}afade=t=out:st={max(0.0, total - lead + pad - fade):.3f}:d={fade}",
          "-ar", "48000", out / "mix.wav"])
     # scene starts: align all script letters against all heard letters, take the time of each scene's first letter
     wl, wtimes = [], []
@@ -239,17 +248,22 @@ def prepare_audio(src, out, script, pron, t):
         x = r if r is not None else w + 0.3  # no clear restart in the audio: whisper runs early, so nudge later
         starts.append(max(x, starts[-1] + 1.0))
     print("  line starts in the track (whisper -> used):", [f"{w:.1f}->{x:.1f}" for w, x in zip(est, starts)])
-    starts = [0.0] + [x - lead for x in starts[1:]]  # times in the cut track
-    total -= lead
+    voice_at = [x - lead + pad for x in starts]  # when each line is spoken, in the cut track
+    tl = float(text_lead) if text_lead is not None else 0.0
+    starts = [0.0] + [max(x - tl, 0.0) for x in voice_at[1:]]  # scene (image + text) starts, in the cut track
+    total = total - lead + pad
     scenes = []
     for i, sc in enumerate(script["scenes"]):
         end = starts[i + 1] if i + 1 < len(starts) else total
-        scenes.append({"start": starts[i], "dur": end - starts[i], "text": sc.get("narration" if t["video"].get("text_from") == "narration" else "on_screen_text", ""),
-                       "prompt": sc["image_prompt"], "narration": sc["narration"]})
-    shifted = [{**tok, "startMs": tok["startMs"] - lead * 1000, "endMs": tok["endMs"] - lead * 1000} for tok in keep]
+        s = {"start": starts[i], "dur": end - starts[i], "text": sc.get("narration" if t["video"].get("text_from") == "narration" else "on_screen_text", ""),
+             "prompt": sc["image_prompt"], "narration": sc["narration"]}
+        if text_lead is not None:  # text fades in exactly text_lead s before its line is spoken
+            s["text_delay"] = int(round(max(0.0, voice_at[i] - tl - starts[i]) * FPS))
+        scenes.append(s)
+    shifted = [{**tok, "startMs": tok["startMs"] - (lead - pad) * 1000, "endMs": tok["endMs"] - (lead - pad) * 1000} for tok in keep]
     caps = align_captions(shifted, scenes, pron)
     (out / "captions.json").write_text(json.dumps(caps), encoding="utf-8")
-    cover = max(int(t["video"].get("cover_frames", 12)), int(round(lead * FPS)))
+    cover = int(t["video"].get("cover_frames", 12)) if text_lead is not None else max(int(t["video"].get("cover_frames", 12)), int(round(lead * FPS)))
     return scenes, total, cover
 
 
