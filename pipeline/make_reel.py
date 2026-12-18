@@ -25,6 +25,7 @@ from script import generate_script  # noqa: E402
 import socials  # noqa: E402
 from align import align_captions  # noqa: E402
 from textnorm import normalize  # noqa: E402
+import pron_check  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 VOICES = ROOT.parent / "voices"
@@ -318,6 +319,7 @@ def main():
         print(f"  mood: {mood} -> voice {clone}, exaggeration {md.get('exaggeration')}, cfg {md.get('cfg')}, music {md.get('music')}")
 
     pron = script.get("pronounce") or {}  # optional per-script pronunciation overrides
+    pron_check.preflight(script, pron)  # terms to look up BEFORE the voice is rendered
     if a.audio:
         print("[2/6] audio track (no TTS, no music bed)", flush=True)
         scenes, total, cover = prepare_audio(a.audio, out, script, pron, t)
@@ -409,6 +411,7 @@ def main():
     run(["ffmpeg", "-y", "-loglevel", "error", "-i", out / "voice.wav", "-ar", "16000", "-ac", "1", out / "voice16k.wav"])
     run(["node", "transcribe.mjs", out / "voice16k.wav", out / "captions_raw.json"], cwd=ROOT / "remotion")
     raw = json.loads((out / "captions_raw.json").read_text(encoding="utf-8"))
+    pron_check.report(out, script, raw, pron)  # catches mispronounced / letter-spelled terms right after the render
     # show the script's own words (whisper only supplies timing), so "MoE" is never shown as "smoke E"
     caps = align_captions(raw, scenes, pron)
     (out / "captions.json").write_text(json.dumps(caps), encoding="utf-8")

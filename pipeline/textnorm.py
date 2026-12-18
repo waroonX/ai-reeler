@@ -17,6 +17,11 @@ PRONOUNCE = {
     "AIs": "AIs", "LLMs": "L L Ms", "GPUs": "G P Us", "CPUs": "C P Us", "APIs": "ay P Is",
     "LoRA": "LoRA", "RAG": "rag", "VRAM": "V ram", "RAM": "ram", "SQL": "sequel", "GUI": "gooey",
     "CUDA": "kooda", "FFN": "F F N",
+    # Python ecosystem (web-checked 2026-12-18): NumPy "num-pie", SciPy "sigh-pie", scikit-learn "sigh-kit learn"
+    # (scikit-learn FAQ), Jupyter said like the planet Jupiter (core developers). Without these the caps rule below
+    # spells NumPy/SciPy letter by letter.
+    "NumPy": "num pie", "SciPy": "sigh pie", "scikit-learn": "sigh kit learn", "Jupyter": "Jupiter",
+    "PyTorch": "pie torch", "Keras": "kerris", "MATLAB": "mat lab", "Matplotlib": "mat plot lib",
 }
 # all-caps words the TTS already reads well (or real words / names): never spelled out letter by letter
 NOT_ACRONYMS = {"NASA", "NATO", "OK", "UNESCO", "LEGO", "WIRED", "IKEA",
