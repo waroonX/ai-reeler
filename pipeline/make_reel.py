@@ -197,7 +197,20 @@ def prepare_audio(src, out, script, pron, t):
     nf = len(a16) // hop
     db = 20 * np.log10(np.sqrt((a16[: nf * hop].reshape(nf, hop) ** 2).mean(1)) + 1e-9)
     head = db[: int(15 / 0.05)]
-    onset = next((i * 0.05 for i, d in enumerate(head) if d >= head.max() - 24), 0.0)
+    pk = db.max()
+
+    def voice_rise(lo, hi):
+        """Earliest time in [lo, hi] where the loudness jumps up to voice level after at least 0.3 s that was clearly
+        quieter (a line starting after a pause or the voice entering over a soft music intro), or None."""
+        for i in range(max(8, int(lo / 0.05)), min(nf, int(hi / 0.05) + 1)):
+            if db[i] >= pk - 14 and db[i] - db[i - 6:i].max() >= 6:
+                return i * 0.05
+        return None
+
+    # the voice entering is the first clear loud jump; music that fades in or decays softly at the start is not the voice
+    onset = voice_rise(0.4, 15.0)
+    if onset is None:
+        onset = next((i * 0.05 for i, d in enumerate(head) if d >= head.max() - 24), 0.0)
     intro = float(t["video"].get("audio_intro", 0.15))  # music kept before the voice comes in
     lead = max(0.0, onset - intro)  # the track is cut here (a long music-only start is removed)
     text_lead = t["video"].get("text_lead")  # seconds the text appears BEFORE the voice reads it (None = old behaviour)
@@ -245,7 +258,9 @@ def prepare_audio(src, out, script, pron, t):
         est.append(at[j] if j < len(at) else voice_end)
     starts = [onset]
     for w in est[1:]:
-        r = rise_near(w)
+        r = voice_rise(w - 1.0, w + 1.0)  # earliest voice entry near whisper's estimate (it can be up to ~1 s off either way)
+        if r is None:
+            r = rise_near(w)
         x = r if r is not None else w + 0.3  # no clear restart in the audio: whisper runs early, so nudge later
         starts.append(max(x, starts[-1] + 1.0))
     print("  line starts in the track (whisper -> used):", [f"{w:.1f}->{x:.1f}" for w, x in zip(est, starts)])

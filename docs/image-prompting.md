@@ -45,3 +45,17 @@ details, one literal subject. NOT neon: no heavy glowing outlines, no rainbow gr
 glossy 3D look. Never choose or change the visual style without asking.
 Prompt suffix for ChatGPT: "vertical 9:16, flat 2D vector illustration, simple solid colors with
 yellow and orange accents, dark muted teal-navy background, minimal glow, no text, no letters, no numbers".
+
+## Template 2 (calm-quote) style (decided by Varun, 2026-12-18)
+Template 1 stays flat vector. Template 2 emotional quotes use SEMI-REALISTIC ANIME (cinematic painted
+backgrounds, soft volumetric light, expressive faces). ChatGPT images may be used to refine weak scenes.
+Prompt recipe, one prompt per spoken line:
+1. WHO: one recurring character described word for word in every scene (age, hair, clothes).
+2. DOING: what the line literally says, as a visible action or object (no generic mood shots).
+3. WHERE + LIGHT: place, time of day, light direction and colour.
+4. CAMERA: shot size and angle (wide from behind, close-up of hands, over-the-shoulder...).
+5. EMOTION: expression and body language that match the feeling of the line.
+6. COMPOSITION: subject in the lower two thirds, calm empty space in the upper third for the text.
+Template suffix (images.style): "semi-realistic anime illustration, cinematic painted background, soft volumetric
+light, detailed expressive face, gentle film grain, muted teal and warm amber palette, 9:16 vertical composition,
+no text, no watermark". Review every image against its own line and check the character looks the same in all scenes.
