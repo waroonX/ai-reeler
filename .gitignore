@@ -11,3 +11,6 @@ out/
 .claude/settings.local.json
 *.remotion-in-progress
 *.tmp.jpg
+
+# hand-written reel script drafts (copies live in output/<slug>/script.json)
+drafts/
