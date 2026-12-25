@@ -211,6 +211,13 @@ def prepare_audio(src, out, script, pron, t):
     onset = voice_rise(0.4, 15.0)
     if onset is None:
         onset = next((i * 0.05 for i, d in enumerate(head) if d >= head.max() - 24), 0.0)
+    else:
+        # the voice may already be speaking when the track starts, so the first jump found is really its second phrase:
+        # true when the opening second is as loud as that phrase (a music intro is clearly quieter than the voice)
+        k = int(round(onset / 0.05))
+        level = float(np.percentile(db[k: k + 30], 80))
+        if k >= 20 and float(np.percentile(db[:20], 80)) >= level - 4:
+            onset = next((i * 0.05 for i in range(k) if db[i] >= level - 6), onset)
     intro = float(t["video"].get("audio_intro", 0.15))  # music kept before the voice comes in
     lead = max(0.0, onset - intro)  # the track is cut here (a long music-only start is removed)
     text_lead = t["video"].get("text_lead")  # seconds the text appears BEFORE the voice reads it (None = old behaviour)
